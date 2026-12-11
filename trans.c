@@ -22,15 +22,28 @@ int is_transpose(int M, int N, int A[N][M], int B[M][N]);
 char transpose_submit_desc[] = "Transpose submission";
 void transpose_submit(int M, int N, int A[N][M], int B[M][N])
 {
-    /* 不同尺寸用不同分块，避免直接映射缓存的组冲突 */
-    int bs;
-    if (M == 32 && N == 32)
-        bs = 8;
-    else if (M == 64 && N == 64)
-        bs = 4;
-    else
-        bs = 16;
+    if (M == 64 && N == 64) {
+        /* 8 行 × 4 列分块：每行先把 4 个元素读入局部变量，再转置写回。
+           这样 A 的一整行和 B 的对应 4 列都留在缓存里，减少直接映射冲突。 */
+        for (int i = 0; i < N; i += 8) {
+            for (int j = 0; j < M; j += 4) {
+                for (int r = i; r < i + 8; r++) {
+                    int t0 = A[r][j];
+                    int t1 = A[r][j + 1];
+                    int t2 = A[r][j + 2];
+                    int t3 = A[r][j + 3];
+                    B[j][r] = t0;
+                    B[j + 1][r] = t1;
+                    B[j + 2][r] = t2;
+                    B[j + 3][r] = t3;
+                }
+            }
+        }
+        return;
+    }
 
+    /* 其他尺寸用普通分块，边界用 min 判断兼容非整除尺寸 */
+    int bs = (M == 32 && N == 32) ? 8 : 16;
     for (int i = 0; i < N; i += bs) {
         int imax = i + bs < N ? i + bs : N;
         for (int j = 0; j < M; j += bs) {
