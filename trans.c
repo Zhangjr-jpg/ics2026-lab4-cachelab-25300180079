@@ -22,6 +22,19 @@ int is_transpose(int M, int N, int A[N][M], int B[M][N]);
 char transpose_submit_desc[] = "Transpose submission";
 void transpose_submit(int M, int N, int A[N][M], int B[M][N])
 {
+    const int bs = 8;
+    for (int i = 0; i < N; i += bs) {
+        int imax = i + bs < N ? i + bs : N;
+        for (int j = 0; j < M; j += bs) {
+            int jmax = j + bs < M ? j + bs : M;
+            for (int ii = i; ii < imax; ii++) {
+                for (int jj = j; jj < jmax; jj++) {
+                    int tmp = A[ii][jj];
+                    B[jj][ii] = tmp;
+                }
+            }
+        }
+    }
 }
 
 /*
