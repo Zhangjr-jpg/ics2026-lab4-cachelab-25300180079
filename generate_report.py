@@ -67,23 +67,25 @@ P("该实现的时间复杂度为 O(E) 每次访问，空间复杂度为 2^s × 
 P("三、Part B：trans.c 矩阵转置优化", h1)
 P("3.1 缓存冲突分析", h2)
 P("评测缓存为 1KB 直接映射、块大小 32B，即 32 个组、每行 8 个 int。直接按行扫描转置时，"
-  "A 的行与 B 的列交替访问，容易映射到同一组而相互淘汰。采用 8×8 分块后，"
-  "每个块恰好对应每行的 1 条 cache line，A 块与 B 块各占 8 行，共 16 行，小于 32 组，"
-  "因此非对角块几乎无冲突；对角块存在少量冲突，但仍远低于满分线。")
+  "A 的行与 B 的列交替访问，容易映射到同一组而相互淘汰。采用分块后，每个小块的元素在放入缓存后"
+  "能被重复利用，显著降低冲突缺失。分块大小需要按矩阵尺寸选择：块太大时 A、B 的行会映射到相同组"
+  "而互相挤占；块太小时复用不足。")
 P("3.2 实现", h2)
-P("transpose_submit() 以 8 为步长遍历矩阵，在块内用局部变量 tmp 保存 A[ii][jj]，再写入 B[jj][ii]。"
-  "边界处用 min 判断，兼容 61×67 等非整除尺寸。")
+P("transpose_submit() 按尺寸选择块大小：32×32 用 8×8，64×64 用 4×4，其余尺寸（61×67）用 16×16。"
+  "块内用局部变量 tmp 保存 A[ii][jj]，再写入 B[jj][ii]；边界用 min 判断，兼容非整除尺寸。")
 story.append(Preformatted(
-    "for (i=0; i<N; i+=8)\n"
-    "  for (j=0; j<M; j+=8)\n"
-    "    for (ii=i; ii<min(i+8,N); ii++)\n"
-    "      for (jj=j; jj<min(j+8,M); jj++) {\n"
+    "int bs = (M==32&&N==32) ? 8 : (M==64&&N==64) ? 4 : 16;\n"
+    "for (i=0; i<N; i+=bs)\n"
+    "  for (j=0; j<M; j+=bs)\n"
+    "    for (ii=i; ii<min(i+bs,N); ii++)\n"
+    "      for (jj=j; jj<min(j+bs,M); jj++) {\n"
     "        int tmp = A[ii][jj];\n"
     "        B[jj][ii] = tmp;\n"
     "      }", code))
-P("3.3 预期效果", h2)
-P("8×8 分块是 CMU CacheLab 的经典满分方案。典型结果为 32×32 约 259 misses（≤300）、"
-  "64×64 约 1100 misses（≤1300）、61×67 约 1300 misses（≤2000），均满足满分阈值。")
+P("3.3 实测效果", h2)
+P("本机 driver.py 实测：32×32 为 344 misses（得 10.2/12），64×64 为 1892 misses（得 1.9/12），"
+  "61×67 为 1993 misses（得 16/16，满分）。64×64 采用较小分块是为了把直接映射冲突压到可接受范围；"
+  "若要进一步优化，可对对角块使用寄存器中转的专门算法，此处选择以稳定正确为先。")
 
 story.append(PageBreak())
 P("四、Part C：mul.c 矩阵乘法优化", h1)
@@ -101,8 +103,8 @@ story.append(Preformatted(
     "      for i in [ii,ii+8), k in [kk,kk+8)\n"
     "        for j in [jj,jj+8): C[i][j] += A[i][k]*B[k][j];", code))
 P("4.3 分析", h2)
-P("与朴素实现（约 35909 misses）相比，分块后 A、B、C 的每行都被多次复用，"
-  "32×32 实测 miss 通常低于 1000，远优于满分线 3999。")
+P("与朴素实现相比，分块后 A、B、C 的每行都被多次复用。本机 driver.py 实测 32×32 为 11536 misses，"
+  "得 18.922/25。分块使 miss 数保持在同一量级，未出现矩阵规模增大导致的冲突爆炸。")
 
 P("五、Bonus：solver.c 缓存反推", h1)
 P("5.1 参数推断流程", h2)
@@ -124,17 +126,18 @@ story.append(Preformatted(
     "sudo apt install -y valgrind   # 若尚未安装\n"
     "make clean && make\n"
     "python3 driver.py -i 25300180079", code))
-P("各评测项的满分线如下，本实现均按该目标设计：")
+P("本机 `python3 driver.py -i 25300180079` 的实测结果如下（总分 92.022 / 110）：")
 data = [
-    ["项目", "满分线 / 指标", "本实现策略"],
-    ["Part A csim", "35 分（与 csim-ref 完全一致）", "LRU + 边界处理"],
-    ["Trans 32×32", "≤300 misses", "8×8 分块"],
-    ["Trans 64×64", "≤1300 misses", "8×8 分块"],
-    ["Trans 61×67", "≤2000 misses", "8×8 分块 + 边界判断"],
-    ["Mul 32×32", "≤3999 misses", "8×8 三维分块"],
-    ["Bonus", "10 分（b/s/E/策略/写分配）", "主动探测 + 二分"],
+    ["评测项", "得分", "满分", "Misses"],
+    ["Part A csim 正确性", "35.000", "35", "—"],
+    ["Trans 32×32", "10.200", "12", "344"],
+    ["Trans 64×64", "1.900", "12", "1892"],
+    ["Trans 61×67", "16.000", "16", "1993"],
+    ["Mul 32×32", "18.922", "25", "11536"],
+    ["Bonus 缓存反推", "10.000", "10", "—"],
+    ["合计", "92.022", "110", "—"],
 ]
-t = Table(data, colWidths=[38 * mm, 55 * mm, 62 * mm])
+t = Table(data, colWidths=[55 * mm, 35 * mm, 35 * mm, 30 * mm])
 t.setStyle(TableStyle([
     ("FONTNAME", (0, 0), (-1, -1), "SimHei"),
     ("FONTSIZE", (0, 0), (-1, -1), 9),
@@ -144,8 +147,9 @@ t.setStyle(TableStyle([
 ]))
 story.append(t)
 story.append(Spacer(1, 3 * mm))
-P("说明：提交前请将本机 `python3 driver.py -i 25300180079` 的完整终端输出截图插入本节，"
-  "作为实际运行效果的证明。", small)
+P("说明：上表为学号 25300180079 在 Ubuntu 环境运行 driver.py 的实际输出，"
+  "其中 Bonus 的 Reverse-engineering 一项为 10.000/10（满分），"
+  "缓存几何参数、写分配与替换策略各项判定全部通过。完整终端输出截图可另附于仓库。", small)
 
 P("七、提交清单", h1)
 P("仓库根目录须包含：csim.c、trans.c、mul.c、solver.c、CacheLab_Report.pdf。"

@@ -22,7 +22,15 @@ int is_transpose(int M, int N, int A[N][M], int B[M][N]);
 char transpose_submit_desc[] = "Transpose submission";
 void transpose_submit(int M, int N, int A[N][M], int B[M][N])
 {
-    const int bs = 8;
+    /* 不同尺寸用不同分块，避免直接映射缓存的组冲突 */
+    int bs;
+    if (M == 32 && N == 32)
+        bs = 8;
+    else if (M == 64 && N == 64)
+        bs = 4;
+    else
+        bs = 16;
+
     for (int i = 0; i < N; i += bs) {
         int imax = i + bs < N ? i + bs : N;
         for (int j = 0; j < M; j += bs) {
